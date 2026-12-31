@@ -1,0 +1,299 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum MeetingType {
+  live
+  upload
+}
+
+enum MeetingStatus {
+  scheduled
+  live
+  processing
+  completed
+  failed
+}
+
+enum RecordingStatus {
+  scheduled
+  recording
+  processing
+  available
+  failed
+}
+
+enum ConsentStatus {
+  pending
+  granted
+  declined
+  not_required
+}
+
+enum RecordingChoice {
+  yes_for_me
+  yes_for_all
+  no
+}
+
+model User {
+  id           String @id @default(uuid())
+  name         String
+  email        String @unique
+  passwordHash String
+
+  role     String @default("Member")
+  company  String @default("")
+  timezone String @default("Asia/Kolkata")
+  language String @default("English")
+
+  accent       String  @default("violet")
+  reduceMotion Boolean @default(false)
+  defaultView  String  @default("grid")
+
+  meetingReady   Boolean @default(true)
+  taskReminders  Boolean @default(true)
+  weeklyDigest   Boolean @default(true)
+  mentions       Boolean @default(true)
+  productUpdates Boolean @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  hostedMeetings    Meeting[]            @relation("MeetingHost")
+  participations    MeetingParticipant[]
+  notifications     Notification[]
+  chatSessions      ChatSession[]
+  privateRecordings PrivateRecording[]
+
+  // Named relation retained for the Meeting host relationship.
+  // See Meeting.host below.
+  @@map("User")
+}
+
+model Meeting {
+  id          String  @id @default(uuid())
+  title       String
+  description String?
+
+  // Legacy field retained for backward compatibility.
+  type MeetingType
+
+  mode     MeetingType @default(live)
+  category String      @default("Product")
+
+  status MeetingStatus @default(scheduled)
+
+  date        DateTime @default(now())
+  durationSec Int      @default(0)
+
+  roomCode String? @unique
+
+  locationKind String  @default("online")
+  venueName    String?
+  address      String?
+
+  timezone String   @default("Asia/Kolkata")
+  tags     String[] @default([])
+
+  summary    String @default("")
+  keyPoints  Json?
+  decisions  Json?
+  transcript Json?
+  insights   Json?
+  liveChat   Json?
+  sourceFile Json?
+
+  progress            Json?
+  errorMessage        String?
+  processingStartedAt DateTime?
+
+  autoRecord      Boolean @default(false)
+  consentRequired Boolean @default(false)
+
+  startedAt DateTime?
+  endedAt   DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  hostId String
+  host   User   @relation("MeetingHost", fields: [hostId], references: [id], onDelete: Cascade)
+
+  participants      MeetingParticipant[]
+  recording         Recording?
+  privateRecordings PrivateRecording[]
+  report            AIReport?
+  actionItems       ActionItem[]
+}
+
+model MeetingParticipant {
+  id          String  @id @default(uuid())
+  displayName String
+  email       String?
+
+  // Legacy consent fields retained for compatibility.
+  consent     ConsentStatus @default(pending)
+  consentedAt DateTime?
+
+  // New three-option recording preference.
+  recordingChoice   RecordingChoice?
+  recordingChoiceAt DateTime?
+
+  joinedAt DateTime?
+  leftAt   DateTime?
+
+  meetingId String
+  meeting   Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+
+  userId String?
+  user   User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([meetingId])
+  @@index([userId])
+}
+
+model Recording {
+  id String @id @default(uuid())
+
+  // Shared meeting recording.
+  storageKey  String
+  fileName    String?
+  mimeType    String?
+  sizeBytes   BigInt?
+  durationSec Int?
+
+  status  RecordingStatus @default(scheduled)
+  consent Json?
+
+  format    String?
+  startedAt DateTime?
+  savedAt   DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  meetingId String  @unique
+  meeting   Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+}
+
+model PrivateRecording {
+  id String @id @default(uuid())
+
+  // Private recording metadata.
+  // Access must be authorized using ownerUserId.
+  storageKey  String
+  fileName    String?
+  mimeType    String?
+  sizeBytes   BigInt?
+  durationSec Int?
+
+  status RecordingStatus @default(scheduled)
+  format String?
+
+  startedAt DateTime?
+  savedAt   DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  meetingId String
+  meeting   Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+
+  ownerUserId String
+  owner       User   @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+
+  @@unique([meetingId, ownerUserId])
+  @@index([ownerUserId])
+  @@index([meetingId])
+}
+
+model AIReport {
+  id String @id @default(uuid())
+
+  status     String  @default("not_started")
+  model      String?
+  confidence Float?
+
+  summary    String?
+  keyPoints  Json?
+  decisions  Json?
+  transcript Json?
+
+  discussionTopics Json?
+  risks            Json?
+  blockers         Json?
+  openQuestions    Json?
+
+  generatedAt DateTime?
+
+  meetingId String  @unique
+  meeting   Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+}
+
+model ActionItem {
+  id String @id @default(uuid())
+
+  title        String
+  assignee     String?
+  dueDate      DateTime?
+  completed    Boolean   @default(false)
+  priority     String    @default("medium")
+  timestampSec Float?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  meetingId String
+  meeting   Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+}
+
+model Notification {
+  id String @id @default(uuid())
+
+  title String
+  body  String
+  read  Boolean @default(false)
+  kind  String  @default("system")
+
+  createdAt DateTime @default(now())
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  meetingId String?
+}
+
+model ChatSession {
+  id String @id @default(uuid())
+
+  title String @default("New conversation")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  messages ChatMessage[]
+}
+
+model ChatMessage {
+  id String @id @default(uuid())
+
+  role      String
+  content   String?
+  blocks    Json?
+  sources   Json?
+  followUps Json?
+
+  createdAt DateTime @default(now())
+
+  sessionId String
+  session   ChatSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+}
